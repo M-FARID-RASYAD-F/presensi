@@ -6,6 +6,7 @@ use App\Http\Controllers\AttendanceController;
 use App\Http\Controllers\AttendanceReportController;
 use App\Http\Controllers\AuditLogController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\FaceProfileApprovalController;
 use App\Http\Controllers\FaceProfileController;
 use App\Http\Controllers\HolidayController;
@@ -37,6 +38,8 @@ Route::post('/logout', [AuthController::class, 'logout'])->name('logout')->middl
 
 // Rute Terproteksi
 Route::middleware(['auth', 'active'])->group(function () {
+    Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+
     // Alur Pendaftaran Wajah (Face Enrollment)
     Route::get('/profile/enroll-face', [FaceProfileController::class, 'create'])->name('profile.enroll-face');
     Route::post('/profile/enroll-face', [FaceProfileController::class, 'store'])->name('profile.enroll-face.store');

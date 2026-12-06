@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Models\SchoolSetting;
 use App\Services\AuditLogger;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 
 class AuthController extends Controller
 {
@@ -18,7 +21,19 @@ class AuthController extends Controller
      */
     public function showLogin(): View
     {
-        return view('auth.login');
+        $schoolSetting = null;
+
+        try {
+            if (Schema::hasTable('school_settings')) {
+                $schoolSetting = SchoolSetting::current();
+            }
+        } catch (Throwable) {
+            $schoolSetting = null;
+        }
+
+        return view('auth.login', [
+            'schoolSetting' => $schoolSetting,
+        ]);
     }
 
     /**

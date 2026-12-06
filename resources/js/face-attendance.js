@@ -20,10 +20,29 @@ document.addEventListener('DOMContentLoaded', () => {
     // Indikator Metrik
     const gpsIcon = document.getElementById('gpsIcon');
     const gpsStatusText = document.getElementById('gpsStatusText');
+    const gpsCaptionText = document.getElementById('gpsCaptionText');
+    const gpsRing = document.getElementById('gpsRing');
+    const gpsRingLabel = document.getElementById('gpsRingLabel');
     const livenessIcon = document.getElementById('livenessIcon');
     const livenessStatusText = document.getElementById('livenessStatusText');
+    const livenessRing = document.getElementById('livenessRing');
+    const livenessRingLabel = document.getElementById('livenessRingLabel');
     const matchIcon = document.getElementById('matchIcon');
     const matchStatusText = document.getElementById('matchStatusText');
+    const matchRing = document.getElementById('matchRing');
+    const matchRingLabel = document.getElementById('matchRingLabel');
+    const scanLaserLine = document.getElementById('scanLaserLine');
+    const scanFaceSilhouette = document.getElementById('scanFaceSilhouette');
+    const cameraLiveChip = document.getElementById('cameraLiveChip');
+    const cameraLivePing = document.getElementById('cameraLivePing');
+    const cameraLiveDot = document.getElementById('cameraLiveDot');
+    const cameraLiveLabel = document.getElementById('cameraLiveLabel');
+    const btnRetryModels = document.getElementById('btnRetryModels');
+    const loadingSpinner = document.getElementById('loadingSpinner');
+    const stepBadge1 = document.getElementById('stepBadge1');
+    const stepBadge2 = document.getElementById('stepBadge2');
+    const stepBadge3 = document.getElementById('stepBadge3');
+    const todaySummaryLiveHint = document.getElementById('todaySummaryLiveHint');
 
     if (!video || !canvas) {
         return;
@@ -57,6 +76,8 @@ document.addEventListener('DOMContentLoaded', () => {
     // State Geolocation
     let currentLatitude = null;
     let currentLongitude = null;
+    let currentGpsDistance = null;
+    let isGpsWithinRadius = true;
     let isGpsReady = false;
     let isFetchingGps = false;
 
@@ -118,20 +139,103 @@ document.addEventListener('DOMContentLoaded', () => {
         statusAlert.innerHTML = message;
     }
 
+    function setStepComplete(badgeEl, num, completed) {
+        if (!badgeEl) return;
+        if (completed) {
+            badgeEl.className = 'flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#49E82E] text-xs font-extrabold text-[#212A3E] transition-colors shadow-sm';
+            badgeEl.innerHTML = '<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7" /></svg>';
+        } else {
+            badgeEl.className = 'flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-xs font-extrabold text-[#212A3E] transition-colors';
+            badgeEl.textContent = String(num);
+        }
+    }
+
+    function calculateHaversineMeters(lat1, lon1, lat2, lon2) {
+        const toRad = (deg) => (deg * Math.PI) / 180;
+        const R = 6371000;
+        const dLat = toRad(lat2 - lat1);
+        const dLon = toRad(lon2 - lon1);
+        const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+        return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+    }
+
+    function setCameraLiveUI(active) {
+        if (scanLaserLine) scanLaserLine.classList.toggle('hidden', !active);
+        if (scanFaceSilhouette) scanFaceSilhouette.classList.toggle('opacity-0', active);
+        if (cameraLivePing) cameraLivePing.classList.toggle('hidden', !active);
+        if (cameraLiveDot) {
+            cameraLiveDot.classList.toggle('bg-emerald-400', active);
+            cameraLiveDot.classList.toggle('bg-[#9BA4B5]', !active);
+        }
+        if (cameraLiveChip) {
+            cameraLiveChip.classList.toggle('bg-emerald-500/15', active);
+            cameraLiveChip.classList.toggle('border-emerald-400/50', active);
+            cameraLiveChip.classList.toggle('bg-[#212A3E]/70', !active);
+            cameraLiveChip.classList.toggle('border-[#9BA4B5]/40', !active);
+        }
+        if (cameraLiveLabel) {
+            cameraLiveLabel.textContent = active ? 'LIVE SCAN • 60ms' : 'STANDBY • 60ms';
+            cameraLiveLabel.classList.toggle('text-emerald-300', active);
+            cameraLiveLabel.classList.toggle('text-[#F1F6F9]', !active);
+        }
+    }
+
+    function stopCameraStream() {
+        if (scanIntervalId !== null) {
+            clearInterval(scanIntervalId);
+            scanIntervalId = null;
+        }
+        if (currentStream) {
+            currentStream.getTracks().forEach((track) => track.stop());
+            currentStream = null;
+        }
+        video.srcObject = null;
+        const ctx = canvas.getContext('2d');
+        if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+        cameraActive = false;
+        isDetecting = false;
+        setCameraLiveUI(false);
+        setGuideState('border-[#9BA4B5] border-dashed bg-[#9BA4B5]/10', REQUIRE_LIVENESS ? 'Posisikan Wajah & Berkedip' : 'Posisikan Wajah Di Sini', 'bg-[#212A3E]/85 border-white/20');
+        btnStartCamera.disabled = false;
+        btnStartCamera.classList.remove('opacity-50');
+        btnStartCamera.innerHTML = `
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+            </svg>
+            <span>Buka Kamera</span>
+        `;
+    }
+
+    function updateMetricRing(ringEl, labelEl, pct, text) {
+        if (ringEl && window.AppUI?.setRingProgress) {
+            window.AppUI.setRingProgress(ringEl, pct);
+        }
+        if (labelEl && text !== undefined) {
+            labelEl.textContent = text;
+        }
+    }
+
+    function setGuideState(borderClass, badgeText, badgeClass) {
+        faceGuide.classList.remove('border-[#9BA4B5]', 'border-dashed', 'bg-[#9BA4B5]/10', 'border-emerald-400', 'border-amber-400', 'border-red-400', 'bg-emerald-500/10', 'bg-amber-500/10', 'bg-red-500/10');
+        faceGuide.classList.add(...borderClass.split(' '));
+        guideBadge.textContent = badgeText;
+        guideBadge.className = `absolute -top-3.5 left-1/2 z-20 -translate-x-1/2 ${badgeClass} text-[10px] uppercase font-bold text-white px-3.5 py-1 rounded-full border shadow-md whitespace-nowrap`;
+    }
+
     function setNeutralIcon(el) {
-        el.className = 'w-9 h-9 shrink-0 rounded-lg bg-slate-200 text-slate-500 flex items-center justify-center';
+        el.className = 'w-8 h-8 shrink-0 rounded-xl bg-[#F1F6F9] text-[#394867] flex items-center justify-center transition-colors';
     }
 
     function setSuccessIcon(el) {
-        el.className = 'w-9 h-9 shrink-0 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center';
+        el.className = 'w-8 h-8 shrink-0 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center transition-colors';
     }
 
     function setWarningIcon(el) {
-        el.className = 'w-9 h-9 shrink-0 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center';
+        el.className = 'w-8 h-8 shrink-0 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center transition-colors';
     }
 
     function setErrorIcon(el) {
-        el.className = 'w-9 h-9 shrink-0 rounded-lg bg-red-100 text-red-600 flex items-center justify-center';
+        el.className = 'w-8 h-8 shrink-0 rounded-xl bg-red-100 text-red-600 flex items-center justify-center transition-colors';
     }
 
     function applyLivenessIdleUI() {
@@ -139,15 +243,18 @@ document.addEventListener('DOMContentLoaded', () => {
             livenessVerified = true;
             livenessStatusText.textContent = 'Liveness Nonaktif (Opsional)';
             setSuccessIcon(livenessIcon);
+            updateMetricRing(livenessRing, livenessRingLabel, 100, '100%');
             return;
         }
 
         if (livenessVerified) {
             livenessStatusText.textContent = 'Liveness Lolos (Berkedip)';
             setSuccessIcon(livenessIcon);
+            updateMetricRing(livenessRing, livenessRingLabel, 100, '100%');
         } else {
             livenessStatusText.textContent = 'Menunggu Deteksi Wajah';
             setNeutralIcon(livenessIcon);
+            updateMetricRing(livenessRing, livenessRingLabel, 20, '0%');
         }
     }
 
@@ -159,6 +266,7 @@ document.addEventListener('DOMContentLoaded', () => {
         lastDescriptorCheckAt = 0;
         matchStatusText.textContent = '-';
         setNeutralIcon(matchIcon);
+        updateMetricRing(matchRing, matchRingLabel, 0, '0%');
         btnSubmitAttendance.disabled = true;
     }
 
@@ -196,11 +304,38 @@ document.addEventListener('DOMContentLoaded', () => {
                 currentLongitude = position.coords.longitude;
                 isGpsReady = true;
 
-                gpsStatusText.textContent = `${currentLatitude.toFixed(4)}, ${currentLongitude.toFixed(4)}`;
-                setSuccessIcon(gpsIcon);
-                if (btnRetryGps) {
-                    btnRetryGps.classList.add('hidden');
+                const sLat = Number(config.schoolSetting?.school_latitude ?? 0);
+                const sLon = Number(config.schoolSetting?.school_longitude ?? 0);
+                const maxRadius = Number(config.schoolSetting?.radius_meter ?? 50);
+
+                if (sLat !== 0 || sLon !== 0) {
+                    currentGpsDistance = calculateHaversineMeters(currentLatitude, currentLongitude, sLat, sLon);
+                    const roundedMeters = Math.round(currentGpsDistance);
+                    isGpsWithinRadius = currentGpsDistance <= maxRadius;
+                    gpsStatusText.textContent = `${roundedMeters} Meter`;
+                    if (gpsCaptionText) {
+                        gpsCaptionText.textContent = isGpsWithinRadius
+                            ? `Dalam radius ${maxRadius}m (${currentLatitude.toFixed(4)}, ${currentLongitude.toFixed(4)})`
+                            : `Di luar batas ${maxRadius}m (${currentLatitude.toFixed(4)}, ${currentLongitude.toFixed(4)})`;
+                    }
+                    if (isGpsWithinRadius) {
+                        setSuccessIcon(gpsIcon);
+                        updateMetricRing(gpsRing, gpsRingLabel, 100, '100%');
+                        if (btnRetryGps) btnRetryGps.classList.add('hidden');
+                    } else {
+                        setWarningIcon(gpsIcon);
+                        updateMetricRing(gpsRing, gpsRingLabel, 35, 'Luar');
+                        if (btnRetryGps) btnRetryGps.classList.remove('hidden');
+                    }
+                } else {
+                    currentGpsDistance = null;
+                    isGpsWithinRadius = true;
+                    gpsStatusText.textContent = `${currentLatitude.toFixed(4)}, ${currentLongitude.toFixed(4)}`;
+                    setSuccessIcon(gpsIcon);
+                    updateMetricRing(gpsRing, gpsRingLabel, 100, '100%');
+                    if (btnRetryGps) btnRetryGps.classList.add('hidden');
                 }
+                setStepComplete(stepBadge1, 1, isGpsReady && isGpsWithinRadius);
                 evaluateReadinessUI();
             },
             (error) => {
@@ -215,6 +350,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 isGpsReady = false;
                 gpsStatusText.textContent = error.code === error.PERMISSION_DENIED ? 'Izin GPS Ditolak' : 'GPS Gagal Dimuat';
                 setWarningIcon(gpsIcon);
+                updateMetricRing(gpsRing, gpsRingLabel, 15, '!');
                 if (btnRetryGps) {
                     btnRetryGps.classList.remove('hidden');
                 }
@@ -304,8 +440,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 eyeClosedAt = now;
                 minClosedEAR = avgEAR;
                 setWarningIcon(livenessIcon);
+                updateMetricRing(livenessRing, livenessRingLabel, 65, '65%');
                 livenessStatusText.textContent = `Kedipan Terdeteksi — Buka Mata (${avgEAR.toFixed(2)})`;
             } else {
+                updateMetricRing(livenessRing, livenessRingLabel, 40, '40%');
                 livenessStatusText.textContent = `Berkedip Sekali Sekarang (EAR: ${avgEAR.toFixed(2)})`;
             }
             return;
@@ -327,6 +465,7 @@ document.addEventListener('DOMContentLoaded', () => {
             eyeClosedDetected = false;
             livenessStatusText.textContent = 'Liveness Lolos (Berkedip ✓)';
             setSuccessIcon(livenessIcon);
+            updateMetricRing(livenessRing, livenessRingLabel, 100, '100%');
         } else {
             livenessStatusText.textContent = `Buka Mata Kembali (${avgEAR.toFixed(2)})`;
         }
@@ -340,7 +479,17 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         const confidenceReady = (latestConfidence ?? 0) >= MIN_CONFIDENCE;
-        const allReady = IS_FACE_APPROVED && livenessVerified && isFaceMatched && isGpsReady && confidenceReady;
+        const gpsReadyAndValid = isGpsReady && isGpsWithinRadius;
+        const allReady = IS_FACE_APPROVED && livenessVerified && isFaceMatched && gpsReadyAndValid && confidenceReady;
+
+        setStepComplete(stepBadge1, 1, gpsReadyAndValid);
+        setStepComplete(stepBadge2, 2, livenessVerified);
+        setStepComplete(stepBadge3, 3, isFaceMatched && confidenceReady);
+
+        if (todaySummaryLiveHint) {
+            todaySummaryLiveHint.textContent = allReady ? 'Siap: Klik Catat Presensi!' : 'Masuk: Belum Rekam';
+            todaySummaryLiveHint.classList.toggle('text-[#49E82E]', allReady);
+        }
 
         btnSubmitAttendance.disabled = !allReady;
 
@@ -364,7 +513,9 @@ document.addEventListener('DOMContentLoaded', () => {
         } else if (!livenessVerified) {
             showAlert('info', 'Wajah valid! Sekarang silakan <strong>berkedip sekali secara alami</strong> untuk menyelesaikan verifikasi liveness.', 'need-blink');
         } else if (!isGpsReady) {
-            showAlert('warning', 'Wajah &amp; liveness valid! Menunggu lokasi GPS aktif. Jika GPS tertahan, klik <strong>Ulangi</strong> pada kartu Geofencing GPS.', 'need-gps');
+            showAlert('warning', 'Wajah &amp; liveness valid! Menunggu lokasi GPS aktif. Jika GPS tertahan, klik <strong>Ulangi GPS</strong>.', 'need-gps');
+        } else if (!isGpsWithinRadius) {
+            showAlert('warning', `Posisi Anda (${Math.round(currentGpsDistance ?? 0)}m) masih di luar radius sekolah. Dekatkan ke area sekolah lalu klik <strong>Ulangi GPS</strong>.`, 'outside-gps');
         } else {
             showAlert('success', 'Semua verifikasi valid! Klik tombol <strong>Catat Presensi</strong> di bawah untuk menyimpan kehadiran.', 'all-ready');
         }
@@ -382,14 +533,16 @@ document.addEventListener('DOMContentLoaded', () => {
             if (typeof faceapi === 'undefined') {
                 throw new Error('Pustaka face-api.js tidak ditemukan.');
             }
+            if (btnRetryModels) btnRetryModels.classList.add('hidden');
+            if (loadingSpinner) loadingSpinner.classList.remove('hidden');
 
-            loadingText.textContent = 'Memuat TinyFaceDetector...';
+            loadingText.textContent = 'Memuat Model (1/3) TinyFaceDetector...';
             await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
 
-            loadingText.textContent = 'Memuat FaceLandmark68Net...';
+            loadingText.textContent = 'Memuat Model (2/3) FaceLandmark68Net...';
             await faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL);
 
-            loadingText.textContent = 'Memuat FaceRecognitionNet...';
+            loadingText.textContent = 'Memuat Model (3/3) FaceRecognitionNet...';
             await faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL);
 
             modelsLoaded = true;
@@ -403,12 +556,21 @@ document.addEventListener('DOMContentLoaded', () => {
             );
         } catch (error) {
             console.error('Gagal memuat model:', error);
+            loadingText.textContent = 'Gagal Memuat Model AI';
+            if (loadingSpinner) loadingSpinner.classList.add('hidden');
+            if (btnRetryModels) btnRetryModels.classList.remove('hidden');
             showAlert('error', `Gagal memuat bobot model AI: ${error.message}`, 'model-error');
         }
     }
 
-    // 10. Buka Aliran Kamera Webcam
+    // 10. Buka / Hentikan Aliran Kamera Webcam
     async function startCamera() {
+        if (cameraActive) {
+            stopCameraStream();
+            showAlert('info', 'Kamera dijeda. Klik <strong>Buka Kamera</strong> untuk melanjutkan pemindaian.', 'camera-paused');
+            return;
+        }
+
         if (IS_COMPLETED_TODAY) {
             showAlert('info', 'Presensi hari ini sudah lengkap.', 'completed-today');
             return;
@@ -459,11 +621,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
             cameraActive = true;
             lastFaceSeenAt = Date.now();
+            setCameraLiveUI(true);
+            btnStartCamera.disabled = false;
+            btnStartCamera.classList.remove('opacity-50');
             btnStartCamera.innerHTML = `
                 <svg class="w-4 h-4 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 10a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z" />
                 </svg>
-                <span>Kamera Aktif</span>
+                <span>Jeda Kamera</span>
             `;
 
             if (!isGpsReady && !isFetchingGps) {
@@ -527,9 +693,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const missingDuration = now - lastFaceSeenAt;
                     if (missingDuration > 350) {
                         resetFaceMatchState();
-                        faceGuide.className = 'absolute z-10 w-48 h-64 border-2 border-dashed border-white/50 rounded-[50%] pointer-events-none transition-colors duration-300';
-                        guideBadge.textContent = 'Posisikan Wajah Di Sini';
-                        guideBadge.className = 'absolute -top-3 left-1/2 -translate-x-1/2 bg-slate-900/80 text-[10px] uppercase font-semibold text-white px-2.5 py-0.5 rounded-full border border-white/20 whitespace-nowrap';
+                        setGuideState('border-[#9BA4B5] border-dashed bg-[#9BA4B5]/10', 'Posisikan Wajah Di Sini', 'bg-[#212A3E]/85 border-white/20');
                     }
 
                     if (REQUIRE_LIVENESS && missingDuration > FACE_LOSS_LIVENESS_GRACE_MS) {
@@ -569,30 +733,26 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (!referenceDescriptor) {
                     matchStatusText.textContent = 'Vektor Acuan Kosong';
                     setWarningIcon(matchIcon);
+                    updateMetricRing(matchRing, matchRingLabel, 0, '0%');
                 } else if (latestDistance !== null) {
                     const confidenceReady = (latestConfidence ?? 0) >= MIN_CONFIDENCE;
+                    const matchPct = Math.max(0, Math.min(100, Math.round((latestConfidence ?? 0) * 100)));
 
                     if (isFaceMatched && confidenceReady) {
-                        matchStatusText.textContent = `Cocok (Dist: ${latestDistance.toFixed(2)} | Skor: ${latestConfidence.toFixed(2)})`;
+                        matchStatusText.textContent = `Skor ${latestConfidence.toFixed(2)} (Dist: ${latestDistance.toFixed(2)})`;
                         setSuccessIcon(matchIcon);
-
-                        faceGuide.className = 'absolute z-10 w-48 h-64 border-2 border-emerald-400 rounded-[50%] pointer-events-none transition-colors duration-300';
-                        guideBadge.textContent = livenessVerified ? 'Wajah Sesuai & Valid' : 'Wajah Cocok — Silakan Berkedip';
-                        guideBadge.className = 'absolute -top-3 left-1/2 -translate-x-1/2 bg-emerald-600 text-[10px] uppercase font-semibold text-white px-2.5 py-0.5 rounded-full border border-emerald-400 whitespace-nowrap';
+                        updateMetricRing(matchRing, matchRingLabel, matchPct, `${matchPct}%`);
+                        setGuideState('border-emerald-400 bg-emerald-500/10', livenessVerified ? 'Wajah Sesuai & Valid' : 'Wajah Cocok — Silakan Berkedip', 'bg-emerald-600 border-emerald-400');
                     } else if (isFaceMatched && !confidenceReady) {
                         matchStatusText.textContent = `Skor Rendah (${latestConfidence.toFixed(2)} < ${MIN_CONFIDENCE.toFixed(2)})`;
                         setWarningIcon(matchIcon);
-
-                        faceGuide.className = 'absolute z-10 w-48 h-64 border-2 border-amber-400 rounded-[50%] pointer-events-none transition-colors duration-300';
-                        guideBadge.textContent = 'Dekatkan Wajah / Tambah Cahaya';
-                        guideBadge.className = 'absolute -top-3 left-1/2 -translate-x-1/2 bg-amber-600 text-[10px] uppercase font-semibold text-white px-2.5 py-0.5 rounded-full border border-amber-400 whitespace-nowrap';
+                        updateMetricRing(matchRing, matchRingLabel, matchPct, `${matchPct}%`);
+                        setGuideState('border-amber-400 bg-amber-500/10', 'Dekatkan Wajah / Tambah Cahaya', 'bg-amber-600 border-amber-400');
                     } else {
                         matchStatusText.textContent = `Tidak Cocok (${latestDistance.toFixed(2)} >= ${MATCH_THRESHOLD.toFixed(2)})`;
                         setErrorIcon(matchIcon);
-
-                        faceGuide.className = 'absolute z-10 w-48 h-64 border-2 border-red-400 rounded-[50%] pointer-events-none transition-colors duration-300';
-                        guideBadge.textContent = 'Wajah Berbeda';
-                        guideBadge.className = 'absolute -top-3 left-1/2 -translate-x-1/2 bg-red-600 text-[10px] uppercase font-semibold text-white px-2.5 py-0.5 rounded-full border border-red-400 whitespace-nowrap';
+                        updateMetricRing(matchRing, matchRingLabel, Math.min(40, matchPct), `${Math.min(40, matchPct)}%`);
+                        setGuideState('border-red-400 bg-red-500/10', 'Wajah Berbeda', 'bg-red-600 border-red-400');
                     }
                 }
 
@@ -691,10 +851,54 @@ document.addEventListener('DOMContentLoaded', () => {
                 clearInterval(scanIntervalId);
                 scanIntervalId = null;
             }
+            if (scanLaserLine) {
+                scanLaserLine.classList.add('hidden');
+            }
+            if (currentStream) {
+                currentStream.getTracks().forEach((track) => track.stop());
+            }
 
-            setTimeout(() => {
-                window.location.reload();
-            }, 2000);
+            // Populate & Show 04 - Overlay Sukses Presensi Modal
+            const successModal = document.getElementById('attendanceSuccessModal');
+            if (successModal && window.AppUI?.openModal) {
+                const att = result.data?.attendance || {};
+                const usr = result.data?.user || {};
+                const ver = result.data?.verification || {};
+                const geo = result.data?.geofence || {};
+
+                const titleEl = document.getElementById('successModalTitle');
+                const teacherEl = document.getElementById('successModalTeacher');
+                const timeEl = document.getElementById('successModalTime');
+                const bioEl = document.getElementById('successModalBio');
+                const geoEl = document.getElementById('successModalGeo');
+
+                if (titleEl) {
+                    titleEl.textContent = result.type === 'check_out' ? 'Presensi Pulang Berhasil!' : 'Presensi Masuk Berhasil!';
+                }
+                if (teacherEl) {
+                    teacherEl.textContent = `${usr.name || '-'} (${usr.nip || '-'})`;
+                }
+                if (timeEl) {
+                    const recTime = result.type === 'check_out' ? (att.check_out_time || '-') : (att.check_in_time || '-');
+                    const statusLabel = att.status === 'terlambat' ? 'Terlambat' : 'Hadir Tepat Waktu';
+                    timeEl.textContent = `${recTime} WIB • ${statusLabel}`;
+                }
+                if (bioEl) {
+                    const sc = ver.confidence_score ?? latestConfidence ?? 0;
+                    const ds = ver.distance ?? latestDistance ?? 0;
+                    bioEl.textContent = `Skor ${Number(sc).toFixed(2)} • Jarak ${Number(ds).toFixed(2)}`;
+                }
+                if (geoEl) {
+                    const distM = geo.distance !== undefined ? `${Math.round(Number(geo.distance))}m` : 'Valid';
+                    geoEl.textContent = `${REQUIRE_LIVENESS ? 'Kedipan Valid' : 'Liveness Opsional'} • Radius ${distM}`;
+                }
+
+                window.AppUI.openModal('attendanceSuccessModal');
+            } else {
+                setTimeout(() => {
+                    window.location.reload();
+                }, 2000);
+            }
         } catch (error) {
             console.error('Error saat submit presensi:', error);
             showAlert('error', `Presensi gagal: ${error.message}`, 'submit-error');
@@ -719,6 +923,9 @@ document.addEventListener('DOMContentLoaded', () => {
     btnSubmitAttendance.addEventListener('click', submitAttendance);
     if (btnRetryGps) {
         btnRetryGps.addEventListener('click', () => initGeolocation(true));
+    }
+    if (btnRetryModels) {
+        btnRetryModels.addEventListener('click', () => loadModels());
     }
 
     applyLivenessIdleUI();

@@ -2,19 +2,23 @@
 
 @section('content')
 <div class="max-w-2xl mx-auto space-y-6">
-    <div>
-        <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Tambah Pengguna</h1>
-        <p class="text-sm text-slate-500 mt-1">Buat akun baru untuk guru, tata usaha, atau administrator.</p>
+    <div class="anim-enter" style="--stagger: 0;">
+        <h1 class="text-2xl font-extrabold text-[#212A3E] tracking-tight">Tambah Pengguna</h1>
+        <p class="mt-1 text-xs sm:text-sm text-[#394867]">Buat akun baru untuk guru, tata usaha, atau administrator.</p>
     </div>
 
-    <form method="POST" action="{{ route('users.store') }}" class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-6">
+    <form method="POST" action="{{ route('users.store') }}" style="--stagger: 1;" class="anim-enter card-surface rounded-[22px] overflow-hidden">
         @csrf
+        <div class="panel-navy-gradient px-6 py-4 text-white">
+            <div class="text-sm font-bold">Informasi Akun Pengguna Baru</div>
+        </div>
+        <div class="p-6 space-y-6">
+            @include('users._form')
 
-        @include('users._form')
-
-        <div class="flex items-center justify-end space-x-3">
-            <a href="{{ route('users.index') }}" class="px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition-colors">Batal</a>
-            <button type="submit" class="px-5 py-2.5 rounded-xl text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm transition-colors">Simpan</button>
+            <div class="flex items-center justify-end gap-3">
+                <a href="{{ route('users.index') }}" class="btn-ice-secondary px-5 py-2.5 rounded-full text-xs font-bold">Batal</a>
+                <button type="submit" class="btn-navy-gradient px-6 py-2.5 rounded-full text-xs font-bold text-white">Simpan</button>
+            </div>
         </div>
     </form>
 </div>

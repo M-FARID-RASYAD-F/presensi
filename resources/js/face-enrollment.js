@@ -17,6 +17,15 @@ document.addEventListener('DOMContentLoaded', () => {
     const progressCount = document.getElementById('progressCount');
     const statusAlert = document.getElementById('statusAlert');
     const faceGuide = document.getElementById('faceGuide');
+    const enrollScanBeam = document.getElementById('enrollScanBeam');
+    const enrollFaceSilhouette = document.getElementById('enrollFaceSilhouette');
+    const enrollLoadingSpinner = document.getElementById('enrollLoadingSpinner');
+    const btnRetryEnrollModels = document.getElementById('btnRetryEnrollModels');
+    const progressLabel = document.getElementById('progressLabel');
+    const enrollStatusPill = document.getElementById('enrollStatusPill');
+    const enrollStepBadge1 = document.getElementById('enrollStepBadge1');
+    const enrollStepBadge2 = document.getElementById('enrollStepBadge2');
+    const enrollStepBadge3 = document.getElementById('enrollStepBadge3');
 
     if (!video || !canvas) {
         return;
@@ -62,20 +71,69 @@ document.addEventListener('DOMContentLoaded', () => {
         statusAlert.classList.add('hidden');
     }
 
+    function setStepBadgeDone(badgeEl, num, done) {
+        if (!badgeEl) return;
+        if (done) {
+            badgeEl.className = 'flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#49E82E] text-xs font-extrabold text-[#212A3E] transition-colors shadow-sm';
+            badgeEl.innerHTML = '<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7" /></svg>';
+        } else {
+            badgeEl.className = 'flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-xs font-extrabold text-[#212A3E] transition-colors';
+            badgeEl.textContent = String(num);
+        }
+    }
+
+    function updateSampleDots(count) {
+        for (let i = 1; i <= TARGET_SAMPLES; i++) {
+            const dot = document.querySelector(`[data-sample-dot="${i}"]`);
+            if (!dot) continue;
+            dot.classList.toggle('bg-[#394867]', i <= count);
+            dot.classList.toggle('bg-[#9BA4B5]/40', i > count);
+        }
+    }
+
+    function stopEnrollmentCamera() {
+        if (detectionInterval !== null) {
+            clearInterval(detectionInterval);
+            detectionInterval = null;
+        }
+        if (currentStream) {
+            currentStream.getTracks().forEach((track) => track.stop());
+            currentStream = null;
+        }
+        video.srcObject = null;
+        const ctx = canvas.getContext('2d');
+        if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+        cameraActive = false;
+        isDetecting = false;
+        if (enrollScanBeam) enrollScanBeam.classList.add('hidden');
+        if (enrollFaceSilhouette) enrollFaceSilhouette.classList.remove('opacity-0');
+        btnCapture.disabled = true;
+        btnStartCamera.disabled = false;
+        btnStartCamera.classList.remove('opacity-50');
+        btnStartCamera.innerHTML = `
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+            </svg>
+            <span>Buka Kamera</span>
+        `;
+    }
+
     // 3. Muat Model Pre-trained face-api.js
     async function loadModels() {
         try {
             if (typeof faceapi === 'undefined') {
                 throw new Error('Pustaka face-api.js belum dimuat di peramban.');
             }
+            if (btnRetryEnrollModels) btnRetryEnrollModels.classList.add('hidden');
+            if (enrollLoadingSpinner) enrollLoadingSpinner.classList.remove('hidden');
 
-            loadingText.textContent = 'Memuat TinyFaceDetector...';
+            loadingText.textContent = 'Memuat Model (1/3) TinyFaceDetector...';
             await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
 
-            loadingText.textContent = 'Memuat FaceLandmark68Net...';
+            loadingText.textContent = 'Memuat Model (2/3) FaceLandmark68Net...';
             await faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL);
 
-            loadingText.textContent = 'Memuat FaceRecognitionNet...';
+            loadingText.textContent = 'Memuat Model (3/3) FaceRecognitionNet...';
             await faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL);
 
             modelsLoaded = true;
@@ -84,12 +142,20 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch (error) {
             console.error('Error saat memuat model:', error);
             loadingText.textContent = 'Gagal Memuat Model AI';
+            if (enrollLoadingSpinner) enrollLoadingSpinner.classList.add('hidden');
+            if (btnRetryEnrollModels) btnRetryEnrollModels.classList.remove('hidden');
             showAlert('error', `Gagal memuat model biometrik: ${error.message}. Pastikan file di folder <code>/public/models/</code> tersedia.`);
         }
     }
 
     // 4. Inisialisasi Akses Kamera (WebRTC getUserMedia)
     async function startCamera() {
+        if (cameraActive) {
+            stopEnrollmentCamera();
+            showAlert('info', 'Kamera dijeda. Klik <strong>Buka Kamera</strong> untuk melanjutkan.');
+            return;
+        }
+
         if (!modelsLoaded) {
             showAlert('warning', 'Harap tunggu hingga model AI selesai dimuat.');
             return;
@@ -135,11 +201,20 @@ document.addEventListener('DOMContentLoaded', () => {
             });
 
             cameraActive = true;
+            if (enrollScanBeam) {
+                enrollScanBeam.classList.remove('hidden');
+            }
+            if (enrollFaceSilhouette) {
+                enrollFaceSilhouette.classList.add('opacity-0');
+            }
+            btnStartCamera.disabled = false;
+            btnStartCamera.classList.remove('opacity-50');
             btnStartCamera.innerHTML = `
                 <svg class="w-4 h-4 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 10a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z" />
                 </svg>
-                <span>Kamera Aktif</span>
+                <span>Jeda Kamera</span>
             `;
 
             startDetectionLoop();
@@ -201,8 +276,10 @@ document.addEventListener('DOMContentLoaded', () => {
                     faceapi.draw.drawFaceLandmarks(canvas, resizedDetection);
 
                     // Update styling indikator panduan
-                    faceGuide.classList.remove('border-white/50', 'border-red-400');
+                    faceGuide.classList.remove('border-white/50', 'border-red-400', 'border-[#34D399]/80');
                     faceGuide.classList.add('border-emerald-400');
+                    setStepBadgeDone(enrollStepBadge1, 1, true);
+                    setStepBadgeDone(enrollStepBadge2, 2, true);
 
                     if (!isEnrolling) {
                         btnCapture.disabled = false;
@@ -214,7 +291,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                 } else {
                     faceGuide.classList.remove('border-emerald-400');
-                    faceGuide.classList.add('border-white/50');
+                    faceGuide.classList.add('border-[#34D399]/80');
+                    setStepBadgeDone(enrollStepBadge1, 1, false);
+                    setStepBadgeDone(enrollStepBadge2, 2, false);
 
                     if (!isEnrolling) {
                         btnCapture.disabled = true;
@@ -242,9 +321,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
         progressBar.style.width = `${percent}%`;
         progressCount.textContent = `${count} / ${TARGET_SAMPLES} Frame`;
+        updateSampleDots(count);
+        if (progressLabel) {
+            progressLabel.textContent = count >= TARGET_SAMPLES ? '5 sampel vektor wajah lengkap!' : 'Mengambil sampel vektor wajah...';
+        }
 
         if (count >= TARGET_SAMPLES) {
             isEnrolling = false;
+            setStepBadgeDone(enrollStepBadge3, 3, true);
             finalizeEnrollment();
         }
     }
@@ -258,11 +342,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
         isEnrolling = true;
         collectedDescriptors = [];
+        setStepBadgeDone(enrollStepBadge3, 3, false);
+        updateSampleDots(0);
         btnCapture.disabled = true;
         btnCaptureText.textContent = 'Merekam Sampel Wajah...';
         progressContainer.classList.remove('hidden');
         progressBar.style.width = '0%';
         progressCount.textContent = `0 / ${TARGET_SAMPLES} Frame`;
+        if (progressLabel) progressLabel.textContent = 'Mengambil sampel vektor wajah...';
         showAlert('warning', 'Tahan posisi wajah Anda selama 2 detik...');
     }
 
@@ -318,9 +405,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 </div>
             `);
 
+            if (enrollStatusPill) {
+                enrollStatusPill.textContent = statusLabel;
+                enrollStatusPill.className = isApproved
+                    ? 'inline-flex items-center px-3 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-700 border border-emerald-200'
+                    : 'inline-flex items-center px-3 py-0.5 rounded-full text-xs font-bold bg-blue-100 text-blue-700 border border-blue-200';
+            }
+
             btnCaptureText.textContent = 'Perbarui Wajah Lagi';
             btnCapture.disabled = false;
-            progressContainer.classList.add('hidden');
         } catch (error) {
             console.error('Gagal mengirimkan profil wajah:', error);
             showAlert('error', `Gagal menyimpan profil: ${error.message}`);
@@ -332,6 +425,9 @@ document.addEventListener('DOMContentLoaded', () => {
     // 8. Event Listeners
     btnStartCamera.addEventListener('click', startCamera);
     btnCapture.addEventListener('click', startEnrollment);
+    if (btnRetryEnrollModels) {
+        btnRetryEnrollModels.addEventListener('click', () => loadModels());
+    }
 
     window.addEventListener('beforeunload', () => {
         if (detectionInterval !== null) {
