@@ -62,6 +62,7 @@ class AttendanceController extends Controller
         GeolocationService $geoService,
         FaceVerificationService $faceVerification,
         AttendanceService $attendanceService,
+        WorkdayService $workdayService,
         AuditLogger $auditLogger,
     ): JsonResponse {
         /** @var User $authUser */
@@ -77,6 +78,22 @@ class AttendanceController extends Controller
 
         if (! $user->isActive()) {
             return $this->error('USER_INACTIVE', 'Akun guru tersebut sedang dinonaktifkan.', Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        // Presensi hanya dibuka pada hari kerja yang bukan hari libur.
+        $today = now();
+
+        if (! $workdayService->isWorkday($today)) {
+            $holiday = Holiday::query()->onDate($today->toDateString())->first();
+
+            return $this->error(
+                'NOT_A_WORKDAY',
+                $holiday !== null
+                    ? "Presensi ditutup: hari ini libur ({$holiday->name})."
+                    : 'Presensi ditutup: hari ini bukan hari kerja.',
+                Response::HTTP_UNPROCESSABLE_ENTITY,
+                ['date' => $today->toDateString(), 'holiday' => $holiday?->name],
+            );
         }
 
         // 1. Verifikasi ketersediaan dan status profil wajah.
@@ -170,12 +187,44 @@ class AttendanceController extends Controller
             'user_agent' => $request->userAgent(),
         ]);
 
+        if ($result['type'] === 'too_early') {
+            $opensAt = $attendanceService->checkInOpensAt()?->format('H:i:s');
+
+            return $this->error(
+                'CHECK_IN_NOT_OPEN',
+                "Presensi masuk baru dibuka pukul {$opensAt}.",
+                Response::HTTP_UNPROCESSABLE_ENTITY,
+                ['check_in_opens_at' => $opensAt],
+            );
+        }
+
+        if ($result['type'] === 'on_leave') {
+            return $this->error(
+                'ON_LEAVE',
+                'Hari ini Anda tercatat izin, sehingga presensi wajah tidak diperlukan.',
+                Response::HTTP_UNPROCESSABLE_ENTITY,
+                ['attendance' => $result['attendance']],
+            );
+        }
+
         if ($result['type'] === 'completed') {
             return $this->error(
                 'ALREADY_COMPLETED',
                 'Anda sudah menyelesaikan presensi masuk dan presensi pulang untuk hari ini.',
                 Response::HTTP_UNPROCESSABLE_ENTITY,
                 ['attendance' => $result['attendance']],
+            );
+        }
+
+        if ($result['type'] === 'too_soon') {
+            $checkInTime = (string) $result['attendance']->check_in_time;
+            $availableAt = $attendanceService->earliestCheckOutAt($checkInTime)->format('H:i:s');
+
+            return $this->error(
+                'CHECK_OUT_TOO_SOON',
+                "Presensi masuk Anda sudah tercatat pukul {$checkInTime}. Presensi pulang baru dapat dicatat mulai pukul {$availableAt}.",
+                Response::HTTP_UNPROCESSABLE_ENTITY,
+                ['attendance' => $result['attendance'], 'check_out_available_at' => $availableAt],
             );
         }
 

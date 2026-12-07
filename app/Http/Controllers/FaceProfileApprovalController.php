@@ -11,6 +11,7 @@ use App\Services\AuditLogger;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
 
 class FaceProfileApprovalController extends Controller
 {
@@ -45,6 +46,12 @@ class FaceProfileApprovalController extends Controller
      */
     public function approve(TeacherFaceProfile $profile, AuditLogger $auditLogger): RedirectResponse
     {
+        abort_if(
+            $profile->user_id === auth()->id(),
+            Response::HTTP_FORBIDDEN,
+            'Anda tidak dapat menyetujui profil wajah Anda sendiri. Minta Tata Usaha atau administrator lain untuk memverifikasinya.',
+        );
+
         $oldValues = $profile->toArray();
 
         $profile->update([

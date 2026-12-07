@@ -37,6 +37,16 @@ class TeacherFaceProfile extends Model
     ];
 
     /**
+     * The attributes that should be hidden when the model is serialized, so the
+     * biometric vector never leaks into audit logs or JSON responses.
+     *
+     * @var list<string>
+     */
+    protected $hidden = [
+        'face_descriptor',
+    ];
+
+    /**
      * Get the attributes that should be cast.
      *
      * @return array<string, string>

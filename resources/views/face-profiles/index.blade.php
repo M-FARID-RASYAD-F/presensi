@@ -143,7 +143,11 @@
                     </div>
 
                     <div class="flex flex-col gap-2 w-full lg:w-56">
-                        @if ($profile->status !== \App\Enums\FaceProfileStatus::Approved)
+                        @if ($profile->status !== \App\Enums\FaceProfileStatus::Approved && $profile->user_id === auth()->id())
+                            <p class="text-xs text-[#394867] bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                                Profil wajah Anda sendiri perlu disetujui oleh Tata Usaha atau administrator lain.
+                            </p>
+                        @elseif ($profile->status !== \App\Enums\FaceProfileStatus::Approved)
                             <form method="POST" action="{{ route('face-profiles.approve', $profile) }}">
                                 @csrf
                                 <button type="submit" class="w-full px-4 py-2.5 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-emerald-500 to-emerald-600 hover:brightness-105 shadow-sm transition-all">

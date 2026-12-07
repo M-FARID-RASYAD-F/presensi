@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Enums\FaceProfileStatus;
+use App\Models\TeacherFaceProfile;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -151,5 +152,53 @@ class FaceEnrollmentTest extends TestCase
         $user->refresh();
         $this->assertEquals($updatedDescriptor, $user->teacherFaceProfile->face_descriptor);
         $this->assertFalse($user->teacherFaceProfile->isApproved());
+    }
+
+    public function test_rejects_enrollment_of_a_face_already_registered_on_another_account(): void
+    {
+        $owner = User::factory()->withApprovedFace()->create(['role' => 'guru']);
+        $impostor = User::factory()->create(['role' => 'guru']);
+
+        $response = $this->actingAs($impostor)->postJson(route('profile.enroll-face.store'), [
+            'face_descriptor' => array_fill(0, 128, 0.1),
+        ]);
+
+        $response->assertStatus(422)
+            ->assertJsonValidationErrors(['face_descriptor']);
+
+        $this->assertDatabaseMissing('teacher_face_profiles', ['user_id' => $impostor->id]);
+        $this->assertDatabaseHas('audit_logs', [
+            'event' => 'face_profile.duplicate_rejected',
+            'user_id' => $impostor->id,
+        ]);
+    }
+
+    public function test_allows_enrollment_of_a_face_different_from_every_other_account(): void
+    {
+        User::factory()->withApprovedFace()->create(['role' => 'guru']);
+        $newcomer = User::factory()->create(['role' => 'guru']);
+
+        $response = $this->actingAs($newcomer)->postJson(route('profile.enroll-face.store'), [
+            'face_descriptor' => array_fill(0, 128, 0.9),
+        ]);
+
+        $response->assertCreated()
+            ->assertJsonPath('data.status', FaceProfileStatus::Pending->value);
+
+        $this->assertDatabaseHas('teacher_face_profiles', ['user_id' => $newcomer->id]);
+    }
+
+    public function test_enrollment_ignores_rejected_profiles_of_other_accounts(): void
+    {
+        TeacherFaceProfile::factory()->rejected()->create();
+        $newcomer = User::factory()->create(['role' => 'guru']);
+
+        $response = $this->actingAs($newcomer)->postJson(route('profile.enroll-face.store'), [
+            'face_descriptor' => array_fill(0, 128, 0.1),
+        ]);
+
+        $response->assertCreated();
+
+        $this->assertDatabaseHas('teacher_face_profiles', ['user_id' => $newcomer->id]);
     }
 }

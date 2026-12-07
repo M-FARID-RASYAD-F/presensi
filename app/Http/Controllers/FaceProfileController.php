@@ -8,9 +8,11 @@ use App\Enums\FaceProfileStatus;
 use App\Http\Requests\FaceEnrollmentRequest;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\FaceVerificationService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
 
 class FaceProfileController extends Controller
@@ -37,13 +39,29 @@ class FaceProfileController extends Controller
     /**
      * Menyimpan atau memperbarui vektor embedding wajah biometrik 128 dimensi.
      */
-    public function store(FaceEnrollmentRequest $request, AuditLogger $auditLogger): JsonResponse
-    {
+    public function store(
+        FaceEnrollmentRequest $request,
+        AuditLogger $auditLogger,
+        FaceVerificationService $faceVerification,
+    ): JsonResponse {
         /** @var User $user */
         $user = $request->user();
 
         /** @var array<int, float> $descriptor */
         $descriptor = $request->validated('face_descriptor');
+
+        // Satu wajah hanya boleh terdaftar pada satu akun, agar presensi tidak bisa dititipkan.
+        $matchingProfile = $faceVerification->findMatchingProfile($user, $descriptor);
+
+        if ($matchingProfile !== null) {
+            $auditLogger->log('face_profile.duplicate_rejected', $user, [], [
+                'matched_user_id' => $matchingProfile->user_id,
+            ]);
+
+            throw ValidationException::withMessages([
+                'face_descriptor' => 'Wajah ini sudah terdaftar pada akun lain. Hubungi Tata Usaha jika Anda merasa ini keliru.',
+            ]);
+        }
 
         // Administrator otomatis disetujui agar tidak terjadi bootstrap lock.
         $status = $user->isAdmin() ? FaceProfileStatus::Approved : FaceProfileStatus::Pending;

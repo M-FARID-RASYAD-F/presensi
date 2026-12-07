@@ -101,6 +101,103 @@ class AuthSecurityTest extends TestCase
         ])->assertStatus(429);
     }
 
+    public function test_successful_logins_from_the_same_ip_are_never_rate_limited(): void
+    {
+        $users = User::factory()->count(6)->create(['password' => 'rahasia123']);
+
+        foreach ($users as $user) {
+            $this->post(route('login.post'), [
+                'email' => $user->email,
+                'password' => 'rahasia123',
+            ])->assertRedirect(route('profile.enroll-face'));
+
+            $this->post(route('logout'));
+        }
+
+        $this->assertGuest();
+    }
+
+    public function test_failed_logins_for_one_email_do_not_block_another_email_from_the_same_ip(): void
+    {
+        User::factory()->create(['email' => 'guru-a@sekolah.sch.id', 'password' => 'rahasia123']);
+        $other = User::factory()->create(['email' => 'guru-b@sekolah.sch.id', 'password' => 'rahasia123']);
+
+        for ($i = 0; $i < 5; $i++) {
+            $this->post(route('login.post'), [
+                'email' => 'guru-a@sekolah.sch.id',
+                'password' => 'salah-total',
+            ])->assertSessionHasErrors('email');
+        }
+
+        $this->post(route('login.post'), [
+            'email' => 'guru-b@sekolah.sch.id',
+            'password' => 'rahasia123',
+        ])->assertRedirect(route('profile.enroll-face'));
+
+        $this->assertAuthenticatedAs($other);
+    }
+
+    public function test_locked_out_email_is_rejected_even_with_the_correct_password(): void
+    {
+        User::factory()->create(['email' => 'guru@sekolah.sch.id', 'password' => 'rahasia123']);
+
+        for ($i = 0; $i < 5; $i++) {
+            $this->post(route('login.post'), [
+                'email' => 'guru@sekolah.sch.id',
+                'password' => 'salah-total',
+            ])->assertSessionHasErrors('email');
+        }
+
+        $this->post(route('login.post'), [
+            'email' => 'guru@sekolah.sch.id',
+            'password' => 'rahasia123',
+        ])->assertStatus(429)
+            ->assertHeader('Retry-After');
+
+        $this->assertGuest();
+    }
+
+    public function test_successful_login_resets_the_failed_attempt_counter_of_that_email(): void
+    {
+        User::factory()->create(['email' => 'guru@sekolah.sch.id', 'password' => 'rahasia123']);
+
+        for ($i = 0; $i < 4; $i++) {
+            $this->post(route('login.post'), [
+                'email' => 'guru@sekolah.sch.id',
+                'password' => 'salah-total',
+            ])->assertSessionHasErrors('email');
+        }
+
+        $this->post(route('login.post'), [
+            'email' => 'guru@sekolah.sch.id',
+            'password' => 'rahasia123',
+        ])->assertRedirect(route('profile.enroll-face'));
+
+        $this->post(route('logout'));
+
+        for ($i = 0; $i < 5; $i++) {
+            $this->post(route('login.post'), [
+                'email' => 'guru@sekolah.sch.id',
+                'password' => 'salah-total',
+            ])->assertSessionHasErrors('email');
+        }
+    }
+
+    public function test_failed_logins_across_many_emails_from_one_ip_are_rate_limited(): void
+    {
+        for ($i = 1; $i <= 20; $i++) {
+            $this->post(route('login.post'), [
+                'email' => "tebakan-{$i}@sekolah.sch.id",
+                'password' => 'salah-total',
+            ])->assertSessionHasErrors('email');
+        }
+
+        $this->post(route('login.post'), [
+            'email' => 'tebakan-21@sekolah.sch.id',
+            'password' => 'salah-total',
+        ])->assertStatus(429);
+    }
+
     public function test_logout_ends_session_and_is_audited(): void
     {
         $user = User::factory()->withApprovedFace()->create();

@@ -16,7 +16,19 @@ use Illuminate\Support\Facades\DB;
 class AttendanceService
 {
     /**
+     * Minimum minutes between check-in and check-out, so that an accidental
+     * double scan right after check-in is not taken as the check-out.
+     */
+    public const MINIMUM_MINUTES_BEFORE_CHECK_OUT = 30;
+
+    /**
      * Record a check-in or check-out for the given user.
+     *
+     * The returned type is one of `check_in`, `check_out`, `completed` (today's
+     * attendance is already complete), `too_soon` (the minimum interval since
+     * check-in has not passed), `too_early` (check-in has not opened yet, so there
+     * is no attendance row) or `on_leave` (today is already recorded as izin).
+     * Nothing is recorded for the last three.
      *
      * @param  array{
      *     latitude: float|string,
@@ -28,19 +40,29 @@ class AttendanceService
      *     ip_address?: string|null,
      *     user_agent?: string|null
      * }  $data
-     * @return array{attendance: Attendance, type: string}
+     * @return array{attendance: Attendance|null, type: string}
      */
     public function record(User $user, array $data): array
     {
         return DB::transaction(function () use ($user, $data): array {
             $attendance = $this->findTodayAttendance($user);
 
+            if ($attendance !== null && $attendance->status === AttendanceStatus::Izin->value) {
+                return ['attendance' => $attendance, 'type' => 'on_leave'];
+            }
+
             if ($attendance !== null && $attendance->check_out_time !== null) {
                 return ['attendance' => $attendance, 'type' => 'completed'];
             }
 
             if ($attendance !== null) {
-                return ['attendance' => $this->checkOut($attendance, $data), 'type' => 'check_out'];
+                return $this->attemptCheckOut($attendance, $data);
+            }
+
+            $checkInOpensAt = $this->checkInOpensAt();
+
+            if ($checkInOpensAt !== null && now()->lessThan($checkInOpensAt)) {
+                return ['attendance' => null, 'type' => 'too_early'];
             }
 
             try {
@@ -58,12 +80,33 @@ class AttendanceService
                 }
 
                 if ($attendance->check_out_time === null) {
-                    return ['attendance' => $this->checkOut($attendance, $data), 'type' => 'check_out'];
+                    return $this->attemptCheckOut($attendance, $data);
                 }
 
                 return ['attendance' => $attendance, 'type' => 'completed'];
             }
         });
+    }
+
+    /**
+     * Get the moment today's check-in opens, which is the configured work start time.
+     */
+    public function checkInOpensAt(): ?CarbonInterface
+    {
+        $workStartTime = SchoolSetting::current()?->work_start_time;
+
+        return $workStartTime === null
+            ? null
+            : Carbon::parse(now()->toDateString().' '.$workStartTime);
+    }
+
+    /**
+     * Get the earliest moment today's check-out may be recorded after a check-in.
+     */
+    public function earliestCheckOutAt(string $checkInTime): CarbonInterface
+    {
+        return Carbon::parse(now()->toDateString().' '.$checkInTime)
+            ->addMinutes(self::MINIMUM_MINUTES_BEFORE_CHECK_OUT);
     }
 
     /**
@@ -155,6 +198,23 @@ class AttendanceService
             'ip_address' => $data['ip_address'] ?? null,
             'user_agent' => $data['user_agent'] ?? null,
         ]);
+    }
+
+    /**
+     * Record the check-out unless the minimum interval since check-in has not passed.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array{attendance: Attendance, type: string}
+     */
+    protected function attemptCheckOut(Attendance $attendance, array $data): array
+    {
+        $checkInTime = $attendance->check_in_time;
+
+        if ($checkInTime !== null && now()->lessThan($this->earliestCheckOutAt($checkInTime))) {
+            return ['attendance' => $attendance, 'type' => 'too_soon'];
+        }
+
+        return ['attendance' => $this->checkOut($attendance, $data), 'type' => 'check_out'];
     }
 
     /**

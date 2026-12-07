@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Models\Attendance;
+use App\Models\Holiday;
 use App\Models\SchoolSetting;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -23,6 +25,9 @@ class AttendanceReportTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+
+        // Statistik alpa hanya dihitung pada hari kerja, jadi default-nya hari Senin.
+        Carbon::setTestNow('2026-10-12 08:00:00');
 
         SchoolSetting::create([
             'school_latitude' => -6.20000000,
@@ -51,6 +56,13 @@ class AttendanceReportTest extends TestCase
             'role' => 'guru',
             'is_active' => true,
         ]);
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+
+        parent::tearDown();
     }
 
     public function test_guest_cannot_access_reports_or_export(): void
@@ -183,6 +195,60 @@ class AttendanceReportTest extends TestCase
         ]);
         $response->assertSee('Dist: -');
         $response->assertDontSee('Dist: 0.00');
+    }
+
+    public function test_today_absence_count_is_zero_on_a_weekend(): void
+    {
+        User::query()->update(['created_at' => '2026-01-01 00:00:00']);
+        Carbon::setTestNow('2026-10-11 08:00:00');
+
+        $response = $this->actingAs($this->admin)->get(route('reports.index'));
+
+        $response->assertOk();
+        $this->assertSame(0, $response->viewData('stats')['alpa']);
+    }
+
+    public function test_today_absence_count_is_zero_on_a_holiday(): void
+    {
+        User::query()->update(['created_at' => '2026-01-01 00:00:00']);
+        Holiday::factory()->national()->create(['date' => '2026-10-12', 'name' => 'Hari Libur Nasional']);
+
+        $response = $this->actingAs($this->admin)->get(route('reports.index'));
+
+        $response->assertOk();
+        $this->assertSame(0, $response->viewData('stats')['alpa']);
+    }
+
+    public function test_today_absence_count_ignores_teachers_created_after_today(): void
+    {
+        User::query()->update(['created_at' => '2026-01-01 00:00:00']);
+        User::factory()->create(['role' => 'guru', 'is_active' => true, 'created_at' => '2026-10-13 09:00:00']);
+
+        $response = $this->actingAs($this->admin)->get(route('reports.index'));
+
+        $response->assertOk();
+        $this->assertSame(2, $response->viewData('stats')['alpa']);
+    }
+
+    public function test_export_csv_labels_confidence_and_face_distance_in_separate_columns(): void
+    {
+        Attendance::create([
+            'user_id' => $this->teacher1->id,
+            'date' => '2026-10-12',
+            'check_in_time' => '06:45:00',
+            'status' => 'hadir',
+            'confidence_score' => 0.9612,
+            'distance_metric' => 0.3127,
+        ]);
+
+        $content = $this->actingAs($this->admin)->get(route('reports.export'))->streamedContent();
+
+        [$headerLine, $rowLine] = explode("\n", ltrim($content, "\xEF\xBB\xBF"));
+        $row = array_combine(str_getcsv($headerLine), str_getcsv($rowLine));
+
+        $this->assertArrayNotHasKey('Skor Kemiripan', $row);
+        $this->assertSame('0.96', $row['Skor Keyakinan']);
+        $this->assertSame('0.31', $row['Jarak Wajah']);
     }
 
     public function test_export_csv_sanitizes_formula_prefixes(): void

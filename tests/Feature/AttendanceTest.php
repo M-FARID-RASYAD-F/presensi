@@ -19,6 +19,9 @@ class AttendanceTest extends TestCase
     {
         parent::setUp();
 
+        // Presensi hanya dibuka pada hari kerja, jadi default-nya hari Senin.
+        Carbon::setTestNow('2026-10-12 08:00:00');
+
         SchoolSetting::factory()->create([
             'school_latitude' => -6.20000000,
             'school_longitude' => 106.81666667,
@@ -327,6 +330,243 @@ class AttendanceTest extends TestCase
                 'success' => false,
                 'code' => 'USER_INACTIVE',
             ]);
+    }
+
+    public function test_rejects_check_out_attempted_seconds_after_check_in(): void
+    {
+        Carbon::setTestNow('2026-10-12 06:50:00');
+
+        $user = $this->userWithApprovedFace();
+
+        $this->actingAs($user)->postJson(route('attendance.record'), $this->payload())
+            ->assertCreated();
+
+        Carbon::setTestNow('2026-10-12 06:50:20');
+
+        $response = $this->actingAs($user)->postJson(route('attendance.record'), $this->payload());
+
+        $response->assertStatus(422)
+            ->assertJson([
+                'success' => false,
+                'code' => 'CHECK_OUT_TOO_SOON',
+                'data' => ['check_out_available_at' => '07:20:00'],
+            ]);
+
+        $this->assertDatabaseHas('attendances', [
+            'user_id' => $user->id,
+            'check_in_time' => '06:50:00',
+            'check_out_time' => null,
+            'work_duration_minutes' => null,
+        ]);
+    }
+
+    public function test_records_check_out_exactly_when_minimum_interval_since_check_in_has_passed(): void
+    {
+        Carbon::setTestNow('2026-10-12 06:50:00');
+
+        $user = $this->userWithApprovedFace();
+
+        $this->actingAs($user)->postJson(route('attendance.record'), $this->payload())
+            ->assertCreated();
+
+        Carbon::setTestNow('2026-10-12 07:20:00');
+
+        $response = $this->actingAs($user)->postJson(route('attendance.record'), $this->payload());
+
+        $response->assertOk()
+            ->assertJson([
+                'success' => true,
+                'type' => 'check_out',
+            ]);
+
+        $this->assertDatabaseHas('attendances', [
+            'user_id' => $user->id,
+            'check_out_time' => '07:20:00',
+            'work_duration_minutes' => 30,
+        ]);
+    }
+
+    public function test_rejects_check_out_one_second_before_minimum_interval_has_passed(): void
+    {
+        Carbon::setTestNow('2026-10-12 06:50:00');
+
+        $user = $this->userWithApprovedFace();
+
+        $this->actingAs($user)->postJson(route('attendance.record'), $this->payload())
+            ->assertCreated();
+
+        Carbon::setTestNow('2026-10-12 07:19:59');
+
+        $response = $this->actingAs($user)->postJson(route('attendance.record'), $this->payload());
+
+        $response->assertStatus(422)
+            ->assertJson([
+                'success' => false,
+                'code' => 'CHECK_OUT_TOO_SOON',
+            ]);
+
+        $this->assertDatabaseHas('attendances', [
+            'user_id' => $user->id,
+            'check_out_time' => null,
+        ]);
+    }
+
+    public function test_early_double_scan_does_not_prevent_the_real_check_out(): void
+    {
+        Carbon::setTestNow('2026-10-12 06:50:00');
+
+        $user = $this->userWithApprovedFace();
+
+        $this->actingAs($user)->postJson(route('attendance.record'), $this->payload())
+            ->assertCreated();
+
+        Carbon::setTestNow('2026-10-12 06:50:20');
+
+        $this->actingAs($user)->postJson(route('attendance.record'), $this->payload())
+            ->assertStatus(422);
+
+        Carbon::setTestNow('2026-10-12 15:30:00');
+
+        $response = $this->actingAs($user)->postJson(route('attendance.record'), $this->payload());
+
+        $response->assertOk()
+            ->assertJson([
+                'success' => true,
+                'type' => 'check_out',
+            ]);
+
+        $this->assertDatabaseHas('attendances', [
+            'user_id' => $user->id,
+            'check_out_time' => '15:30:00',
+            'work_duration_minutes' => 520,
+        ]);
+    }
+
+    public function test_rejects_check_in_on_a_weekend_that_is_not_a_work_day(): void
+    {
+        Carbon::setTestNow('2026-10-11 07:00:00');
+
+        $user = $this->userWithApprovedFace();
+
+        $response = $this->actingAs($user)->postJson(route('attendance.record'), $this->payload());
+
+        $response->assertStatus(422)
+            ->assertJson([
+                'success' => false,
+                'code' => 'NOT_A_WORKDAY',
+                'message' => 'Presensi ditutup: hari ini bukan hari kerja.',
+                'data' => ['date' => '2026-10-11', 'holiday' => null],
+            ]);
+
+        $this->assertDatabaseCount('attendances', 0);
+    }
+
+    public function test_rejects_check_in_on_a_holiday_and_names_the_holiday(): void
+    {
+        Carbon::setTestNow('2026-12-25 07:00:00');
+        Holiday::factory()->national()->create([
+            'date' => '2026-12-25',
+            'name' => 'Hari Natal',
+        ]);
+
+        $user = $this->userWithApprovedFace();
+
+        $response = $this->actingAs($user)->postJson(route('attendance.record'), $this->payload());
+
+        $response->assertStatus(422)
+            ->assertJson([
+                'success' => false,
+                'code' => 'NOT_A_WORKDAY',
+                'message' => 'Presensi ditutup: hari ini libur (Hari Natal).',
+                'data' => ['date' => '2026-12-25', 'holiday' => 'Hari Natal'],
+            ]);
+
+        $this->assertDatabaseCount('attendances', 0);
+    }
+
+    public function test_records_check_in_on_a_saturday_when_saturday_is_a_configured_work_day(): void
+    {
+        Carbon::setTestNow('2026-10-17 07:00:00');
+        SchoolSetting::current()?->update(['work_days' => [1, 2, 3, 4, 5, 6]]);
+
+        $user = $this->userWithApprovedFace();
+
+        $response = $this->actingAs($user)->postJson(route('attendance.record'), $this->payload());
+
+        $response->assertCreated()
+            ->assertJson([
+                'success' => true,
+                'type' => 'check_in',
+            ]);
+
+        $this->assertDatabaseHas('attendances', [
+            'user_id' => $user->id,
+            'date' => '2026-10-17',
+        ]);
+    }
+
+    public function test_rejects_check_in_before_the_configured_work_start_time(): void
+    {
+        Carbon::setTestNow('2026-10-12 06:29:59');
+
+        $user = $this->userWithApprovedFace();
+
+        $response = $this->actingAs($user)->postJson(route('attendance.record'), $this->payload());
+
+        $response->assertStatus(422)
+            ->assertJson([
+                'success' => false,
+                'code' => 'CHECK_IN_NOT_OPEN',
+                'message' => 'Presensi masuk baru dibuka pukul 06:30:00.',
+                'data' => ['check_in_opens_at' => '06:30:00'],
+            ]);
+
+        $this->assertDatabaseCount('attendances', 0);
+    }
+
+    public function test_records_check_in_exactly_when_check_in_opens(): void
+    {
+        Carbon::setTestNow('2026-10-12 06:30:00');
+
+        $user = $this->userWithApprovedFace();
+
+        $response = $this->actingAs($user)->postJson(route('attendance.record'), $this->payload());
+
+        $response->assertCreated()
+            ->assertJson([
+                'success' => true,
+                'type' => 'check_in',
+            ]);
+
+        $this->assertDatabaseHas('attendances', [
+            'user_id' => $user->id,
+            'check_in_time' => '06:30:00',
+            'status' => 'hadir',
+        ]);
+    }
+
+    public function test_scan_on_a_day_recorded_as_leave_is_rejected_without_recording_a_check_out(): void
+    {
+        $user = $this->userWithApprovedFace();
+        $user->attendances()->create([
+            'date' => '2026-10-12',
+            'check_in_time' => null,
+            'status' => 'izin',
+        ]);
+
+        $response = $this->actingAs($user)->postJson(route('attendance.record'), $this->payload());
+
+        $response->assertStatus(422)
+            ->assertJson([
+                'success' => false,
+                'code' => 'ON_LEAVE',
+            ]);
+
+        $this->assertDatabaseHas('attendances', [
+            'user_id' => $user->id,
+            'status' => 'izin',
+            'check_out_time' => null,
+        ]);
     }
 
     /**

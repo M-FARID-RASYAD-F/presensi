@@ -346,7 +346,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     return;
                 }
 
-                console.error('GPS Error:', error);
+                console.error('GPS Error:', error.code, error.message);
                 isGpsReady = false;
                 gpsStatusText.textContent = error.code === error.PERMISSION_DENIED ? 'Izin GPS Ditolak' : 'GPS Gagal Dimuat';
                 setWarningIcon(gpsIcon);

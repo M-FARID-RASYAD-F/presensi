@@ -9,6 +9,7 @@ use App\Models\Attendance;
 use App\Models\SchoolSetting;
 use App\Models\TeacherFaceProfile;
 use App\Models\User;
+use App\Services\AbsenceCalculator;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
@@ -17,6 +18,8 @@ use Illuminate\Http\Request;
 
 class DashboardController extends Controller
 {
+    public function __construct(protected AbsenceCalculator $absenceCalculator) {}
+
     /**
      * Tampilkan Dashboard Utama dengan ringkasan KPI, gauge biometrik, dan grafik bulanan.
      */
@@ -119,28 +122,33 @@ class DashboardController extends Controller
 
         $todayHadir = $todayRecords->where('status', 'hadir')->count();
         $todayTerlambat = $todayRecords->where('status', 'terlambat')->count();
-        $todayIzin = $todayRecords->where('status', 'izin')->count();
         $todayPresent = $todayHadir + $todayTerlambat;
 
         $pendingFaces = $isManagement
             ? TeacherFaceProfile::query()->where('status', FaceProfileStatus::Pending->value)->count()
             : ($user->faceProfile && ! $user->isFaceApproved() ? 1 : 0);
 
-        $periodTotal = max(1, $periodRecords->count());
-        $alpaDisplay = $isManagement && $period === 'week' && $periodRecords->isEmpty()
-            ? max(0, $totalTeachers - ($todayPresent + $todayIzin))
-            : ($alpaRecorded > 0 ? $alpaRecorded : ($isManagement ? max(0, $totalTeachers - ($todayPresent + $todayIzin)) : 0));
+        // Alpa dihitung dari hari kerja yang sudah berjalan pada periode ini tanpa catatan hadir, terlambat, atau izin.
+        $alpaDisplay = $this->absenceCalculator->countAbsences(
+            $rangeStart,
+            $rangeEnd->greaterThan($now) ? $now : $rangeEnd,
+            $isManagement ? null : $user,
+        );
 
-        $hadirPct = $periodRecords->isNotEmpty() ? (int) round(($hadir / $periodTotal) * 100) : 0;
-        $terlambatPct = $periodRecords->isNotEmpty() ? (int) round(($terlambat / $periodTotal) * 100) : 0;
-        $alpaPct = $periodRecords->isNotEmpty() ? (int) round(($alpaRecorded / $periodTotal) * 100) : 0;
+        // Semua hari kerja yang diharapkan: catatan presensi ditambah hari tanpa catatan (alpa).
+        $expectedTotal = $periodRecords->count() - $alpaRecorded + $alpaDisplay;
+        $periodTotal = max(1, $expectedTotal);
+
+        $hadirPct = $expectedTotal > 0 ? (int) round(($hadir / $periodTotal) * 100) : 0;
+        $terlambatPct = $expectedTotal > 0 ? (int) round(($terlambat / $periodTotal) * 100) : 0;
+        $alpaPct = $expectedTotal > 0 ? (int) round(($alpaDisplay / $periodTotal) * 100) : 0;
         $verifikasiPct = $totalTeachers > 0 && $isManagement
             ? min(100, (int) round((($izin + $pendingFaces) / max(1, $totalTeachers)) * 100))
-            : ($periodRecords->isNotEmpty() ? (int) round(($izin / $periodTotal) * 100) : 0);
+            : ($expectedTotal > 0 ? (int) round(($izin / $periodTotal) * 100) : 0);
 
         $gaugeRate = $isManagement
             ? ($totalTeachers > 0 ? (int) round(($todayPresent / $totalTeachers) * 100) : 0)
-            : ($periodRecords->isNotEmpty() ? (int) round((($hadir + $terlambat) / $periodTotal) * 100) : 0);
+            : ($expectedTotal > 0 ? (int) round((($hadir + $terlambat) / $periodTotal) * 100) : 0);
 
         $myTodayAttendance = Attendance::query()
             ->where('user_id', $user->id)
@@ -181,7 +189,7 @@ class DashboardController extends Controller
             'gauge' => [
                 'rate' => $gaugeRate,
                 'present_count' => $isManagement ? $todayPresent : ($hadir + $terlambat),
-                'target_count' => $isManagement ? $totalTeachers : $periodRecords->count(),
+                'target_count' => $isManagement ? $totalTeachers : $expectedTotal,
                 'radius_meter' => $setting?->radius_meter ?? 50,
                 'liveness_enabled' => $setting?->require_liveness ?? true,
             ],

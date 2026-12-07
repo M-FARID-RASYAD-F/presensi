@@ -6,6 +6,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Attendance;
 use App\Models\User;
+use App\Services\AbsenceCalculator;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -16,7 +17,7 @@ class AttendanceReportController extends Controller
     /**
      * Menampilkan dashboard monitoring dan riwayat rekapitulasi presensi.
      */
-    public function index(Request $request): View
+    public function index(Request $request, AbsenceCalculator $absenceCalculator): View
     {
         $today = now()->toDateString();
 
@@ -38,8 +39,9 @@ class AttendanceReportController extends Controller
         $countTerlambat = $todayAttendances->where('status', 'terlambat')->count();
         $countIzin = $todayAttendances->where('status', 'izin')->count();
 
-        // Guru aktif yang belum presensi atau belum tercatat izin dihitung sebagai alpa/belum hadir
-        $countAlpa = max(0, $totalTeachers - ($countHadir + $countTerlambat + $countIzin));
+        // Guru aktif yang belum presensi atau belum tercatat izin dihitung sebagai alpa/belum hadir,
+        // tetapi hanya pada hari kerja: hari libur dan akhir pekan tidak menghasilkan alpa.
+        $countAlpa = $absenceCalculator->countAbsences(now(), now());
 
         $stats = [
             'total_teachers' => $totalTeachers,
@@ -110,7 +112,8 @@ class AttendanceReportController extends Controller
                 'Status',
                 'Terlambat (menit)',
                 'Durasi Kerja (menit)',
-                'Skor Kemiripan',
+                'Skor Keyakinan',
+                'Jarak Wajah',
                 'Latitude',
                 'Longitude',
                 'Catatan',
@@ -129,6 +132,7 @@ class AttendanceReportController extends Controller
                     $row->late_minutes ?? 0,
                     $row->work_duration_minutes ?? '-',
                     $row->confidence_score !== null ? number_format((float) $row->confidence_score, 2) : '-',
+                    $row->distance_metric !== null ? number_format((float) $row->distance_metric, 2) : '-',
                     $row->latitude !== null ? (string) $row->latitude : '-',
                     $row->longitude !== null ? (string) $row->longitude : '-',
                     $this->sanitizeCsvCell((string) ($row->notes ?? '-')),

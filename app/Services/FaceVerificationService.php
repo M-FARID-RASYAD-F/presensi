@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Enums\FaceProfileStatus;
 use App\Models\SchoolSetting;
+use App\Models\TeacherFaceProfile;
 use App\Models\User;
 use InvalidArgumentException;
 
@@ -73,6 +75,27 @@ class FaceVerificationService
             'threshold' => $threshold,
             'reason' => $distance < $threshold ? null : 'FACE_MISMATCH',
         ];
+    }
+
+    /**
+     * Find the pending or approved face profile of another user that matches the descriptor.
+     *
+     * A match uses the same distance threshold as attendance verification, so a face
+     * that could scan in as another teacher cannot be enrolled on a second account.
+     *
+     * @param  list<int|float>  $descriptor
+     */
+    public function findMatchingProfile(User $user, array $descriptor): ?TeacherFaceProfile
+    {
+        $threshold = $this->threshold();
+
+        return TeacherFaceProfile::query()
+            ->where('user_id', '!=', $user->id)
+            ->whereIn('status', [FaceProfileStatus::Pending->value, FaceProfileStatus::Approved->value])
+            ->cursor()
+            ->first(fn (TeacherFaceProfile $profile): bool => is_array($profile->face_descriptor)
+                && count($profile->face_descriptor) === self::DESCRIPTOR_LENGTH
+                && $this->distance($descriptor, $profile->face_descriptor) < $threshold);
     }
 
     /**
