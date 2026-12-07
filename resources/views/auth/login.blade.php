@@ -3,7 +3,7 @@
 @section('content')
 @php
     $setting = $schoolSetting ?? null;
-    $schoolName = $setting?->school_name ?: 'SMA Negeri 1 Contoh';
+    $schoolName = $setting?->school_name ?: 'PKBM Tahfizh Attamam';
     $radiusMeter = $setting?->radius_meter ?? 50;
 @endphp
 

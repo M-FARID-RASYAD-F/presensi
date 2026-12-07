@@ -56,10 +56,10 @@ class DatabaseSeeder extends Seeder
         SchoolSetting::firstOrCreate(
             ['id' => 1],
             [
-                'school_name' => 'SMA Negeri 1 Contoh',
+                'school_name' => 'PKBM Tahfizh Attamam',
                 'school_address' => 'Jl. Pendidikan No. 1, Kota Contoh',
-                'school_latitude' => 0.47209730,
-                'school_longitude' => 101.49236633,
+                'school_latitude' => 0.47208057,
+                'school_longitude' => 101.49237047,
                 'radius_meter' => 50,
                 'face_match_threshold' => 0.550,
                 'min_confidence_score' => 0.850,
